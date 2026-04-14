@@ -1,0 +1,9 @@
+spring:
+  ai:
+    gigachat:
+      auth:
+        bearer:
+          api-key: <ВАШ_API_KEY_ИЗ_ЛИЧНОГО_КАБИНЕТА>
+        scope: GIGACHAT_API_PERS   # или GIGACHAT_API_CORP
+        certs:
+          ca-certs: file:<путь_к_russian_trusted_root_ca.cer>

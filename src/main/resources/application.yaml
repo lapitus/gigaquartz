@@ -1,0 +1,60 @@
+spring:
+  application:
+    name: gigaquartz
+
+  config:
+    import: optional:file:./application-local.yaml
+
+  datasource:
+    url: jdbc:h2:file:./data/gigaquartz;AUTO_SERVER=TRUE
+    driver-class-name: org.h2.Driver
+    username: sa
+    password:
+
+  jpa:
+    hibernate:
+      ddl-auto: update
+    show-sql: false
+
+  h2:
+    console:
+      enabled: true
+
+  quartz:
+    job-store-type: jdbc
+    jdbc:
+      initialize-schema: always
+    properties:
+      org.quartz.jobStore.driverDelegateClass: org.quartz.impl.jdbcjobstore.StdJDBCDelegate
+      org.quartz.threadPool.threadCount: 5
+
+gigaquartz:
+  cleanup:
+    max-age-days: 1      # удалять завершённые задачи старше N дней (0 = отключить)
+    max-records: 1000     # максимум записей в таблице (0 = отключить)
+    interval-ms: 3600000  # интервал проверки: 1 час
+
+  ai:
+    gigachat:
+      auth:
+        bearer:
+          api-key: ${GIGACHAT_API_KEY}
+        scope: ${GIGACHAT_SCOPE:GIGACHAT_API_PERS}
+        certs:
+          ca-certs: ${GIGACHAT_CA_CERT:}
+
+
+
+      chat:
+        options:
+          # дефолтные параметры для обращения к API GigaChat.
+          model: GigaChat        # GigaChat по дефолту, список доступных моделей - https://developers.sber.ru/docs/ru/gigachat/models
+          temperature: 0.5       # null по дефолту
+          top-p: 0.5             # null по дефолту
+          max-tokens: 500        # null по дефолту
+          repetition-penalty: 1  # null по дефолту
+          update-interval: 0     # null по дефолту
+      embedding:
+        options:
+          model: Embeddings      # Embeddings по дефолту
+          dimensions: 1024       # null по дефолту, вычисляется при первом обращении к Embedding-модели
