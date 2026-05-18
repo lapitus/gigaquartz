@@ -35,6 +35,19 @@ gigaquartz:
     interval-ms: 3600000  # интервал проверки: 1 час
 
   ai:
+    mcp:
+      client:
+        enabled: ${MCP_CLIENT_ENABLED:false}
+        name: gigaquartz-mcp-client
+        version: 0.0.1
+        type: SYNC
+        request-timeout: ${MCP_CLIENT_REQUEST_TIMEOUT:30s}
+        sse:
+          connections:
+            external:
+              url: ${MCP_SSE_URL:http://localhost:8765}
+              sse-endpoint: ${MCP_SSE_ENDPOINT:/sse}
+
     gigachat:
       auth:
         bearer:

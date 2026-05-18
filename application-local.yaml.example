@@ -1,5 +1,15 @@
 spring:
   ai:
+    # Раскомментировать для включения MCP-клиента (SSE-транспорт)
+    # mcp:
+    #   client:
+    #     enabled: true
+    #     sse:
+    #       connections:
+    #         external:
+    #           url: http://localhost:8765
+    #           sse-endpoint: /mcp
+
     gigachat:
       auth:
         bearer:

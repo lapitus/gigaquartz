@@ -10,6 +10,8 @@ import org.springframework.ai.chat.client.advisor.SimpleLoggerAdvisor;
 import org.springframework.ai.chat.memory.ChatMemory;
 import org.springframework.ai.chat.memory.InMemoryChatMemoryRepository;
 import org.springframework.ai.chat.memory.MessageWindowChatMemory;
+import org.springframework.ai.tool.ToolCallbackProvider;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.stereotype.Controller;
@@ -19,6 +21,7 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.ResponseBody;
 import reactor.core.publisher.Flux;
+import reactor.core.publisher.Mono;
 
 import java.util.List;
 import java.util.Map;
@@ -28,14 +31,20 @@ public class ChatController {
 
     private final ChatClient chatClient;
     private final SchedulerService schedulerService;
+    private final List<ToolCallbackProvider> toolCallbackProviders;
 
-    public ChatController(ChatClient.Builder chatClientBuilder, ChatTools chatTools, SchedulerService schedulerService) {
+    public ChatController(ChatClient.Builder chatClientBuilder,
+                          ChatTools chatTools,
+                          ObjectProvider<ToolCallbackProvider> toolCallbackProvider,
+                          SchedulerService schedulerService) {
         this.schedulerService = schedulerService;
+        this.toolCallbackProviders = toolCallbackProvider.orderedStream()
+                .toList();
         ChatMemory chatMemory = MessageWindowChatMemory.builder()
                 .chatMemoryRepository(new InMemoryChatMemoryRepository())
                 .maxMessages(10)
                 .build();
-        this.chatClient = chatClientBuilder
+        ChatClient.Builder builder = chatClientBuilder
                 .defaultSystem("""
                         Ты — полезный ассистент.
                         Когда пользователь просит выполнить задачу позже (например, "через 30 минут", "через 2 часа"), \
@@ -47,8 +56,31 @@ public class ChatController {
                 .defaultAdvisors(
                         MessageChatMemoryAdvisor.builder(chatMemory).build(),
                         new SimpleLoggerAdvisor())
-                .defaultTools(chatTools)
-                .build();
+                .defaultTools(chatTools);
+
+        this.toolCallbackProviders.forEach(builder::defaultToolCallbacks);
+
+        this.chatClient = builder.build();
+    }
+
+    @GetMapping(value = "/api/mcp/tools", produces = MediaType.APPLICATION_JSON_VALUE)
+    @ResponseBody
+    public List<Map<String, Object>> getMcpTools() {
+        return toolCallbackProviders.stream()
+                .map(provider -> Map.<String, Object>of(
+                        "provider", provider.getClass().getName(),
+                        "tools", List.of(provider.getToolCallbacks()).stream()
+                                .map(tool -> {
+                                    var definition = tool.getToolDefinition();
+                                    return Map.of(
+                                            "name", definition.name(),
+                                            "description", definition.description(),
+                                            "inputSchema", definition.inputSchema()
+                                    );
+                                })
+                                .toList()
+                ))
+                .toList();
     }
 
     @GetMapping("/")
@@ -71,10 +103,11 @@ public class ChatController {
             produces = MediaType.TEXT_EVENT_STREAM_VALUE)
     @ResponseBody
     public Flux<String> stream(@RequestBody ChatRequest req) {
-        return chatClient.prompt(req.message())
+        return Mono.fromSupplier(() -> chatClient.prompt(req.message())
                 .advisors(a -> a.param(ChatMemory.CONVERSATION_ID, req.conversationId()))
-                .stream()
-                .content();
+                .call()
+                .content())
+                .flux();
     }
 
     @GetMapping(value = "/api/jobs", produces = MediaType.APPLICATION_JSON_VALUE)

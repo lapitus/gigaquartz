@@ -1,6 +1,7 @@
 # GigaQuartz
 
-Чат-приложение на Spring Boot, интегрирующееся с [GigaChat от Сбера](https://developers.sber.ru/docs/ru/gigachat/overview) через Spring AI. Поддерживает отложенную отправку сообщений через Quartz Scheduler.
+Чат-приложение на Spring Boot, интегрирующееся с [GigaChat от Сбера](https://developers.sber.ru/docs/ru/gigachat/overview) через Spring AI.
+Поддерживает отложенную отправку сообщений через Quartz Scheduler.
 
 ## Возможности
 
