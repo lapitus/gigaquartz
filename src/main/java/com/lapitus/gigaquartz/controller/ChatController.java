@@ -25,6 +25,8 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.ResponseBody;
 import reactor.core.publisher.Flux;
+import reactor.core.publisher.Mono;
+import reactor.core.scheduler.Schedulers;
 
 import java.util.Arrays;
 import java.util.List;
@@ -106,12 +108,17 @@ public class ChatController {
             produces = MediaType.TEXT_EVENT_STREAM_VALUE)
     @ResponseBody
     public Flux<String> stream(@RequestBody ChatRequest req) {
-        return chatClient.prompt(req.message())
-                .advisors(a -> a.param(ChatMemory.CONVERSATION_ID, req.conversationId()))
-                .tools(chatTools)
-                .toolCallbacks(getMcpTools())
-                .stream()
-                .content();
+        // GigaChat streaming API returns choices=null in some SSE events during tool calls,
+        // causing NPE in GigaChatModel.toChatResponse(). Use call() to avoid this bug.
+        return Mono.fromCallable(() -> {
+            String content = chatClient.prompt(req.message())
+                    .advisors(a -> a.param(ChatMemory.CONVERSATION_ID, req.conversationId()))
+                    .tools(chatTools)
+                    .toolCallbacks(getMcpTools())
+                    .call()
+                    .content();
+            return content != null ? content : "";
+        }).flux().subscribeOn(Schedulers.boundedElastic());
     }
 
     @GetMapping(value = "/api/jobs", produces = MediaType.APPLICATION_JSON_VALUE)

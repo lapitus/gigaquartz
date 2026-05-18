@@ -65,7 +65,7 @@ public class HttpStreamableMcpClient {
         if (toolsNode.isArray()) {
             for (JsonNode tool : toolsNode) {
                 JsonNode schemaNode = tool.path("inputSchema");
-                String schema = schemaNode.isMissingNode() ? "{}" : schemaNode.toString();
+                String schema = schemaNode.isMissingNode() ? "{}" : normalizeSchema(schemaNode);
                 tools.add(new McpTool(
                         tool.path("name").asText(),
                         tool.path("description").asText(""),
@@ -74,6 +74,35 @@ public class HttpStreamableMcpClient {
             }
         }
         return tools;
+    }
+
+    /**
+     * GigaChat requires every "type":"object" node in the schema to have a "properties" field.
+     * Without it, the API returns HTTP 422 "Field 'properties.body.properties' is missing".
+     */
+    private String normalizeSchema(JsonNode schema) {
+        try {
+            JsonNode copy = schema.deepCopy();
+            ensureObjectProperties(copy);
+            return mapper.writeValueAsString(copy);
+        } catch (Exception e) {
+            return schema.toString();
+        }
+    }
+
+    private void ensureObjectProperties(JsonNode node) {
+        if (!(node instanceof com.fasterxml.jackson.databind.node.ObjectNode obj)) return;
+        if ("object".equals(obj.path("type").asText("")) && !obj.has("properties")) {
+            obj.set("properties", mapper.createObjectNode());
+        }
+        JsonNode props = obj.path("properties");
+        if (props.isObject()) {
+            props.fields().forEachRemaining(e -> ensureObjectProperties(e.getValue()));
+        }
+        JsonNode items = obj.path("items");
+        if (items.isObject()) {
+            ensureObjectProperties(items);
+        }
     }
 
     public String callTool(String toolName, String argumentsJson) {

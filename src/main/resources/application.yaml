@@ -40,7 +40,7 @@ gigaquartz:
   mcp:
     connections:
       my-tools:
-        url: https://mcp.context7.com
+        url: http://localhost:8765
         endpoint: /mcp
   cleanup:
     max-age-days: 1      # удалять завершённые задачи старше N дней (0 = отключить)
