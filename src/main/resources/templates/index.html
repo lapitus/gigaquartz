@@ -160,12 +160,50 @@
 
         #send:disabled { background: #a8c7fa; cursor: default; }
         #send:hover:not(:disabled) { background: #1558b0; }
+
+        #mcp-panel {
+            border-top: 1px solid #e0e0e0;
+            padding: 6px 20px;
+            font-size: 12px;
+            color: #5f6368;
+            flex-shrink: 0;
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            flex-wrap: wrap;
+        }
+        #mcp-panel .mcp-label { font-weight: 600; color: #202124; }
+        .mcp-tool-chip {
+            background: #e8f0fe;
+            color: #1a73e8;
+            border-radius: 12px;
+            padding: 2px 10px;
+            font-size: 11px;
+            white-space: nowrap;
+        }
+        #mcp-none { color: #9aa0a6; font-style: italic; }
+        #mcp-refresh {
+            margin-left: auto;
+            background: none;
+            border: 1px solid #dadce0;
+            border-radius: 8px;
+            padding: 2px 8px;
+            font-size: 11px;
+            cursor: pointer;
+            color: #5f6368;
+        }
+        #mcp-refresh:hover { background: #f1f3f4; }
     </style>
 </head>
 <body>
 <div class="chat-wrapper">
     <header>GigaQuartz &mdash; чат с GigaChat</header>
     <div id="messages"></div>
+    <div id="mcp-panel">
+        <span class="mcp-label">MCP:</span>
+        <span id="mcp-none">нет подключённых серверов</span>
+        <button id="mcp-refresh" title="Обновить список инструментов">&#8635;</button>
+    </div>
     <footer>
         <textarea id="input" placeholder="Введите сообщение..." rows="1"></textarea>
         <button id="send">Отправить</button>
@@ -264,6 +302,46 @@
             sendMessage();
         }
     });
+
+    // Загрузка и отображение MCP инструментов
+    async function renderMcpTools() {
+        try {
+            const res = await fetch('/api/mcp/tools');
+            if (!res.ok) return;
+            const tools = await res.json();
+            const panel = document.getElementById('mcp-panel');
+            const refreshBtn = document.getElementById('mcp-refresh');
+            // Удаляем старые чипы и заглушку (оставляем label и кнопку)
+            panel.querySelectorAll('.mcp-tool-chip, #mcp-none').forEach(el => el.remove());
+            if (tools.length === 0) {
+                const none = document.createElement('span');
+                none.id = 'mcp-none';
+                none.textContent = 'нет инструментов';
+                panel.insertBefore(none, refreshBtn);
+            } else {
+                tools.forEach(tool => {
+                    const chip = document.createElement('span');
+                    chip.className = 'mcp-tool-chip';
+                    chip.title = tool.description;
+                    chip.textContent = tool.name;
+                    panel.insertBefore(chip, refreshBtn);
+                });
+            }
+        } catch (_) {}
+    }
+
+    document.getElementById('mcp-refresh').addEventListener('click', async () => {
+        const btn = document.getElementById('mcp-refresh');
+        btn.disabled = true;
+        try {
+            await fetch('/api/mcp/refresh', { method: 'POST' });
+            await renderMcpTools();
+        } finally {
+            btn.disabled = false;
+        }
+    });
+
+    renderMcpTools();
 
     // Авторасширение textarea
     inputEl.addEventListener('input', () => {

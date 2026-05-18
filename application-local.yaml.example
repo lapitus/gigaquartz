@@ -7,3 +7,19 @@ spring:
         scope: GIGACHAT_API_PERS   # или GIGACHAT_API_CORP
         certs:
           ca-certs: file:<путь_к_russian_trusted_root_ca.cer>
+
+    # Подключение внешних MCP серверов по HTTP Streamable (необязательно)
+    # Каждый сервер из этого раздела будет доступен как набор инструментов в чате
+    mcp:
+      client:
+        streamable-http:
+          connections:
+            # Пример подключения локального MCP сервера
+            # my-tools:
+            #   url: http://localhost:3000
+            #   endpoint: /mcp          # необязательно, по умолчанию /mcp
+
+            # Пример удалённого MCP сервера
+            # weather:
+            #   url: https://mcp.example.com
+

@@ -1,48 +1,91 @@
 # CLAUDE.md
 
-Этот файл содержит инструкции для Claude Code (claude.ai/code) при работе с данным репозиторием.
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
 ## Команды
 
 ```bash
 # Сборка
-./mvnw clean install          # Полная сборка + тесты
-./mvnw clean package          # Сборка без тестов: добавить -DskipTests
+./mvnw clean install            # Полная сборка + тесты
+./mvnw clean package -DskipTests  # Сборка без тестов
 
 # Запуск
 ./mvnw spring-boot:run
 
 # Тесты
-./mvnw test                   # Все тесты
-./mvnw test -Dtest=ClassName  # Один тестовый класс
+./mvnw test                          # Все тесты
+./mvnw test -Dtest=ClassName         # Один класс
+./mvnw test -Dtest=ClassName#method  # Один метод
 
-# Только компиляция
+# Компиляция без сборки
 ./mvnw compile
 ```
 
-В Windows CMD использовать `mvnw.cmd` вместо `./mvnw` (в bash не нужно).
+В Windows CMD использовать `mvnw.cmd` вместо `./mvnw`.
+
+## Конфигурация окружения
+
+Приложение читает локальные секреты из `application-local.yaml` (файл в `.gitignore`). Пример — `application-local.yaml.example`:
+
+```yaml
+spring:
+  ai:
+    gigachat:
+      auth:
+        bearer:
+          api-key: <ВАШ_API_KEY>
+        scope: GIGACHAT_API_PERS   # или GIGACHAT_API_CORP
+        certs:
+          ca-certs: file:<путь к russian_trusted_root_ca.cer>
+```
+
+Либо через переменные окружения: `GIGACHAT_API_KEY`, `GIGACHAT_SCOPE`, `GIGACHAT_CA_CERT`.
 
 ## Архитектура
 
-Скелет приложения на Spring Boot 3.5, интегрирующийся с **GigaChat от Сбера** (российская LLM) через уровень абстракции Spring AI.
+**Стек:** Java 21 · Spring Boot 3.5 (SNAPSHOT) · Spring AI 1.0.1 · Quartz Scheduler · JPA/H2 · Thymeleaf · Lombok
 
-**Стек:** Java 17 · Spring Boot 3.5 (SNAPSHOT) · Spring AI 1.0.1 · Thymeleaf · Lombok · Maven
+Чат-приложение, где GigaChat (российская LLM от Сбера) может сама планировать отложенные задачи через инструмент `scheduleMessage`.
 
-**Точка входа:** `com.lapitus.gigaquartz.GigaquartzApplication`
+### Поток данных
 
-**Планируемая архитектура** (контроллеры и сервисы ещё не реализованы):
 ```
-HTTP → Spring MVC Controller → Service → Spring AI ChatClient → GigaChat API
-                                       → Spring AI EmbeddingClient
+Браузер (index.html)
+  │  POST /api/chat/stream  (SSE)
+  ▼
+ChatController
+  │  ChatClient (Spring AI) + MessageWindowChatMemory (10 сообщений, in-memory)
+  │  defaultTools = ChatTools
+  ▼
+GigaChat API  ──[tool call]──▶  ChatTools.scheduleMessage()
+                                    │
+                                    ▼
+                              SchedulerService  ──▶  Quartz Scheduler
+                              ScheduledJobRepository (JPA → H2)
+                                    │  (при срабатывании триггера)
+                                    ▼
+                              SendMessageJob  ──▶  GigaChat API (без памяти)
 ```
 
-**Интеграция с GigaChat** настроена, но ещё не подключена к логике приложения:
-- `application.yaml` задаёт bearer-аутентификацию, scope `GIGACHAT_API_PERS`, параметры модели по умолчанию (temperature=0.5, top-p=0.5, max-tokens=500)
-- Модель эмбеддингов `Embeddings` с размерностью 1024
-- Путь к CA-сертификату захардкожен под локальный Windows-путь (`D:/docker_volumes/russian_trusted_root_ca.cer`) — нужно вынести в конфигурацию для других окружений
+### Ключевые компоненты
 
-## Конфигурация
+| Класс | Роль |
+|---|---|
+| `ChatController` | REST-эндпоинты `/api/chat`, `/api/chat/stream`, `/api/jobs` |
+| `ChatTools` | Spring AI `@Tool`-методы: `scheduleMessage`, `listJobs`, `getJobStatus` |
+| `SchedulerService` | Создаёт Quartz-задачи, хранит метаданные в `ScheduledJob` (JPA) |
+| `SendMessageJob` | Quartz `Job`: при срабатывании отправляет сообщение в GigaChat и сохраняет результат |
+| `JobCleanupService` | `@Scheduled` — раз в час удаляет старые записи по возрасту и лимиту |
 
-- Учётные данные GigaChat в `application.yaml` захардкожены — вынести в переменные окружения перед деплоем
-- Spring AI бины `ChatClient` и `EmbeddingModel` автоконфигурируются и доступны через стандартный DI
-- Базовый пакет для сканирования компонентов: `com.lapitus.gigaquartz`
+### Хранение данных
+
+- **Quartz** использует JDBC job store (таблицы создаются автоматически `initialize-schema: always`) в той же H2 БД
+- **H2** работает в режиме файла (`./data/gigaquartz`) с `AUTO_SERVER=TRUE` — консоль доступна на `/h2-console`
+- **Память чата** — `InMemoryChatMemoryRepository`, не персистентна между перезапусками
+
+### Важные детали
+
+- `SendMessageJob` создаёт **новый** `ChatClient` без памяти и без инструментов — это намеренно, чтобы избежать рекурсии при выполнении отложенной задачи
+- Статусы `ScheduledJob`: `PENDING` → `DONE` | `FAILED`
+- Системный промпт в `ChatController` требует от модели включать `ID` задачи в ответ дословно
+- Параметры очистки (`max-age-days`, `max-records`, `interval-ms`) настраиваются через `gigaquartz.cleanup.*` в `application.yaml`

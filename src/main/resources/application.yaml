@@ -28,7 +28,20 @@ spring:
       org.quartz.jobStore.driverDelegateClass: org.quartz.impl.jdbcjobstore.StdJDBCDelegate
       org.quartz.threadPool.threadCount: 5
 
+  # Отключаем Spring AI MCP автоконфигурацию — используем собственную реализацию HTTP Streamable
+  ai:
+    mcp:
+      client:
+        enabled: false
+        toolcallback:
+          enabled: false
+
 gigaquartz:
+  mcp:
+    connections:
+      my-tools:
+        url: https://mcp.context7.com
+        endpoint: /mcp
   cleanup:
     max-age-days: 1      # удалять завершённые задачи старше N дней (0 = отключить)
     max-records: 1000     # максимум записей в таблице (0 = отключить)
