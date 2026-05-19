@@ -14,10 +14,10 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.ai.tool.ToolCallback;
 import org.springframework.ai.tool.ToolCallbackProvider;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
-import org.springframework.lang.Nullable;
 import org.springframework.stereotype.Controller;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -37,8 +37,10 @@ public class ChatController {
 
     private static final Logger log = LoggerFactory.getLogger(ChatController.class);
     private static final ToolCallback[] EMPTY_CALLBACKS = new ToolCallback[0];
+    private static final String MCP_PREFIX = "/mcp";
 
     private final ChatClient chatClient;
+    private final ChatClient mcpChatClient;
     private final ChatTools chatTools;
     private final SchedulerService schedulerService;
     private final ToolCallbackProvider mcpToolProvider;
@@ -46,7 +48,7 @@ public class ChatController {
     /** Кеш инструментов MCP — снимается при старте, обновляется через /api/mcp/refresh. */
     private volatile ToolCallback[] mcpToolsCache = EMPTY_CALLBACKS;
 
-    public ChatController(ChatClient.Builder chatClientBuilder,
+    public ChatController(ObjectProvider<ChatClient.Builder> builderProvider,
                           ChatTools chatTools,
                           SchedulerService schedulerService,
                           @Autowired ToolCallbackProvider mcpToolProvider) {
@@ -59,7 +61,8 @@ public class ChatController {
                 .maxMessages(10)
                 .build();
 
-        this.chatClient = chatClientBuilder
+        // getObject() на prototype-бине возвращает свежий экземпляр builder'а каждый раз
+        this.chatClient = builderProvider.getObject()
                 .defaultSystem("""
                         Ты — полезный ассистент.
                         Когда пользователь просит выполнить задачу позже (например, "через 30 минут", "через 2 часа"), \
@@ -73,6 +76,21 @@ public class ChatController {
                         new SimpleLoggerAdvisor())
                 .build();
 
+        ChatMemory mcpChatMemory = MessageWindowChatMemory.builder()
+                .chatMemoryRepository(new InMemoryChatMemoryRepository())
+                .maxMessages(10)
+                .build();
+
+        this.mcpChatClient = builderProvider.getObject()
+                .defaultSystem("""
+                        Ты — ассистент с доступом к внешним инструментам через MCP (Model Context Protocol).
+                        Используй доступные инструменты для выполнения задачи пользователя.
+                        """)
+                .defaultAdvisors(
+                        MessageChatMemoryAdvisor.builder(mcpChatMemory).build(),
+                        new SimpleLoggerAdvisor())
+                .build();
+
         // Загружаем инструменты MCP при старте (McpConfig уже инициализировал клиентов)
         try {
             mcpToolsCache = mcpToolProvider.getToolCallbacks();
@@ -80,6 +98,15 @@ public class ChatController {
         } catch (Exception e) {
             log.warn("MCP: ошибка при загрузке инструментов: {}", e.getMessage());
         }
+    }
+
+    private boolean isMcpRequest(String message) {
+        return message != null && message.startsWith(MCP_PREFIX)
+                && (message.length() == MCP_PREFIX.length() || Character.isWhitespace(message.charAt(MCP_PREFIX.length())));
+    }
+
+    private String stripMcpPrefix(String message) {
+        return message.substring(MCP_PREFIX.length()).stripLeading();
     }
 
     private ToolCallback[] getMcpTools() {
@@ -95,13 +122,23 @@ public class ChatController {
             produces = MediaType.APPLICATION_JSON_VALUE)
     @ResponseBody
     public Map<String, String> chat(@RequestBody ChatRequest req) {
-        String reply = chatClient.prompt(req.message())
-                .advisors(a -> a.param(ChatMemory.CONVERSATION_ID, req.conversationId()))
-                .tools(chatTools)
-                .toolCallbacks(getMcpTools())
-                .call()
-                .content();
-        return Map.of("reply", reply);
+        String reply;
+        if (isMcpRequest(req.message())) {
+            log.info("chat=mcp conversationId={} tools={}", req.conversationId(), getMcpTools().length);
+            reply = mcpChatClient.prompt(stripMcpPrefix(req.message()))
+                    .advisors(a -> a.param(ChatMemory.CONVERSATION_ID, "mcp-" + req.conversationId()))
+                    .toolCallbacks(getMcpTools())
+                    .call()
+                    .content();
+        } else {
+            log.info("chat=main conversationId={}", req.conversationId());
+            reply = chatClient.prompt(req.message())
+                    .advisors(a -> a.param(ChatMemory.CONVERSATION_ID, req.conversationId()))
+                    .tools(chatTools)
+                    .call()
+                    .content();
+        }
+        return Map.of("reply", reply != null ? reply : "");
     }
 
     @PostMapping(value = "/api/chat/stream", consumes = MediaType.APPLICATION_JSON_VALUE,
@@ -111,12 +148,22 @@ public class ChatController {
         // GigaChat streaming API returns choices=null in some SSE events during tool calls,
         // causing NPE in GigaChatModel.toChatResponse(). Use call() to avoid this bug.
         return Mono.fromCallable(() -> {
-            String content = chatClient.prompt(req.message())
-                    .advisors(a -> a.param(ChatMemory.CONVERSATION_ID, req.conversationId()))
-                    .tools(chatTools)
-                    .toolCallbacks(getMcpTools())
-                    .call()
-                    .content();
+            String content;
+            if (isMcpRequest(req.message())) {
+                log.info("chat=mcp conversationId={} tools={}", req.conversationId(), getMcpTools().length);
+                content = mcpChatClient.prompt(stripMcpPrefix(req.message()))
+                        .advisors(a -> a.param(ChatMemory.CONVERSATION_ID, "mcp-" + req.conversationId()))
+                        .toolCallbacks(getMcpTools())
+                        .call()
+                        .content();
+            } else {
+                log.info("chat=main conversationId={}", req.conversationId());
+                content = chatClient.prompt(req.message())
+                        .advisors(a -> a.param(ChatMemory.CONVERSATION_ID, req.conversationId()))
+                        .tools(chatTools)
+                        .call()
+                        .content();
+            }
             return content != null ? content : "";
         }).flux().subscribeOn(Schedulers.boundedElastic());
     }
