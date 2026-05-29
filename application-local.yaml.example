@@ -12,6 +12,11 @@ spring:
     # Каждый сервер из этого раздела будет доступен как набор инструментов в чате
     mcp:
       client:
+        enabled: true
+        type: SYNC
+        request-timeout: 30s
+        toolcallback:
+          enabled: true
         streamable-http:
           connections:
             # Пример подключения локального MCP сервера

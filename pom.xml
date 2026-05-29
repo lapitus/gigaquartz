@@ -44,7 +44,7 @@
 		<dependency>
 			<groupId>chat.giga</groupId>
 			<artifactId>spring-ai-starter-model-gigachat</artifactId>
-			<version>1.0.6</version>
+			<version>1.1.2</version>
 		</dependency>
 
 		<!-- https://mvnrepository.com/artifact/org.projectlombok/lombok -->
@@ -90,7 +90,7 @@
 			<dependency>
 				<groupId>org.springframework.ai</groupId>
 				<artifactId>spring-ai-bom</artifactId>
-				<version>1.0.1</version>
+				<version>1.1.2</version>
 				<type>pom</type>
 				<scope>import</scope>
 			</dependency>

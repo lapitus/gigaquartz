@@ -15,7 +15,6 @@ import org.slf4j.LoggerFactory;
 import org.springframework.ai.tool.ToolCallback;
 import org.springframework.ai.tool.ToolCallbackProvider;
 import org.springframework.beans.factory.ObjectProvider;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.stereotype.Controller;
@@ -51,10 +50,10 @@ public class ChatController {
     public ChatController(ObjectProvider<ChatClient.Builder> builderProvider,
                           ChatTools chatTools,
                           SchedulerService schedulerService,
-                          @Autowired ToolCallbackProvider mcpToolProvider) {
+                          ObjectProvider<ToolCallbackProvider> mcpToolProvider) {
         this.chatTools = chatTools;
         this.schedulerService = schedulerService;
-        this.mcpToolProvider = mcpToolProvider;
+        this.mcpToolProvider = mcpToolProvider.getIfAvailable();
 
         ChatMemory chatMemory = MessageWindowChatMemory.builder()
                 .chatMemoryRepository(new InMemoryChatMemoryRepository())
@@ -76,24 +75,22 @@ public class ChatController {
                         new SimpleLoggerAdvisor())
                 .build();
 
-        ChatMemory mcpChatMemory = MessageWindowChatMemory.builder()
-                .chatMemoryRepository(new InMemoryChatMemoryRepository())
-                .maxMessages(10)
-                .build();
-
+        // MCP tool-call messages are not reliably reusable by GigaChat on the next turn.
+        // Keep MCP requests stateless so repeated tool calls do not inherit stale tool-call history.
         this.mcpChatClient = builderProvider.getObject()
                 .defaultSystem("""
                         Ты — ассистент с доступом к внешним инструментам через MCP (Model Context Protocol).
                         Используй доступные инструменты для выполнения задачи пользователя.
                         """)
                 .defaultAdvisors(
-                        MessageChatMemoryAdvisor.builder(mcpChatMemory).build(),
                         new SimpleLoggerAdvisor())
                 .build();
 
-        // Загружаем инструменты MCP при старте (McpConfig уже инициализировал клиентов)
+        // Load MCP tools from Spring AI's MCP starter, if it configured any clients.
         try {
-            mcpToolsCache = mcpToolProvider.getToolCallbacks();
+            if (this.mcpToolProvider != null) {
+                mcpToolsCache = this.mcpToolProvider.getToolCallbacks();
+            }
             log.info("MCP: загружено {} инструментов", mcpToolsCache.length);
         } catch (Exception e) {
             log.warn("MCP: ошибка при загрузке инструментов: {}", e.getMessage());
